@@ -1,0 +1,315 @@
+---
+title: "NosAutoanalizamos"
+author: "Mar Fuentes Armenteros"
+date: "2026-05-24"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+Asegúrate que se instalan las librerías necesarias en caso de que no estén instaladas en el ordenador en el que se ejecuta el proyecto.(usa pacman)
+
+```{r}
+if (!require("pacman")) install.packages("pacman")
+pacman::p_load(tidyverse, GGally, readr, lubridate)
+```
+
+Carga el fichero de datos en R y llama datos al data frame obtenido. Este data frame contendrá exclusivamente las columnas con variables y las filas que contengan datos. Se sabe que los datos empiezan en la fila 25 pero NO cuántos alumnos puede haber por lo que la selección de filas con datos debe ser AUTOMÁTICA.
+
+```{r}
+datos <- read_tsv("data/NosAutoanalizamos2022 - Hoja1.tsv", skip = 24)
+
+datos <- datos %>% select(-1)
+
+
+nombres_cabecera <- unlist(datos[1, ])
+colnames(datos) <- nombres_cabecera
+
+
+datos <- datos[-1, ] %>% filter(rowSums(!is.na(.)) > 0)
+```
+
+Elimina al usuario cuyo id es martsobm del conjunto de datos.
+
+```{r}
+datos <- datos %>% filter(Id != "martsobm")
+```
+
+Selecciona las columnas  con las calificaciones y adecúalas para que al transformar a tipo numérico los valores sean correctos (recuerda que el separador decimal es el punto). Si alguna calificación es NC se sustituirá por 3.
+
+
+Cualquier otro valor no conocido se sustituirá por NA (por ejemplo "6 y pico", no es un valor conocido).
+
+```{r}
+asignaturas <- c("ALG", "ANM", "FP", "DCS", "MD")
+datos <- datos %>%
+  mutate(across(all_of(asignaturas), ~ str_replace(., ",", "."))) %>% 
+  mutate(across(all_of(asignaturas), ~ ifelse(. %in% c("NC", "NP"), "3", .))) %>% 
+  mutate(across(all_of(asignaturas), ~ as.numeric(.)))
+
+save(datos, file = "Notas.Rdata")
+```
+
+Obtén una tabla de estadísticos de estas variables. Donde en la primera columnas aparezca cada una de las asignaturas y las siguientes columnas se correspondan con los  estadísticos que se indican, en este orden: valor mínimo, percentil25, mediana, valor medio, desviació típica, percentil75, valor máximo. Los resultados se mostrarán con 2 decimales.
+
+```{r}
+estadisticos <- datos %>%
+  select(all_of(asignaturas)) %>%
+  pivot_longer(everything(), names_to = "Asignatura", values_to = "Nota") %>%
+  group_by(Asignatura) %>%
+  summarise(
+    Minimo = round(min(Nota, na.rm = TRUE), 2),
+    Percentil25 = round(quantile(Nota, 0.25, na.rm = TRUE), 2),
+    Mediana = round(median(Nota, na.rm = TRUE), 2),
+    Media = round(mean(Nota, na.rm = TRUE), 2),
+    Desv_Tipica = round(sd(Nota, na.rm = TRUE), 2),
+    Percentil75 = round(quantile(Nota, 0.75, na.rm = TRUE), 2),
+    Maximo = round(max(Nota, na.rm = TRUE), 2)
+  )
+estadisticos
+```
+
+Usa la función ggpairs de la librería GGally y representa las relaciones entre todas las variables.
+```{r}
+ggpairs(datos %>% select(all_of(asignaturas)))
+```
+
+Determina las matrices de correlación y covarianza de dichas variables, con las opciones "Spearman" y "Pearson" e indica qué  pares de variables tienen la correlación más alta. 
+
+```{r}
+notas_limpias <- datos %>% select(all_of(asignaturas))
+cor(notas_limpias, use = "pairwise.complete.obs", method = "pearson")
+cor(notas_limpias, use = "pairwise.complete.obs", method = "spearman")
+cov(notas_limpias, use = "pairwise.complete.obs")
+```
+en pearson ANM y ALG són las que tienen mas correlación, y en spearman MD y ALG
+
+Representa en una misma gráfica los boxplots con las calificaciones obtenidas en las diferentes asignaturas.
+
+```{r}
+datos %>%
+  select(all_of(asignaturas)) %>%
+  pivot_longer(everything(), names_to = "Asignatura", values_to = "Nota") %>%
+  ggplot(aes(x = Asignatura, y = Nota, fill = Asignatura)) +
+  geom_boxplot() + theme_minimal()
+```
+
+Añade la variable sexo al conjunto de datos y realiza la representación del boxplot de calificaciones por asignatura coloreando según dicha variable.
+
+```{r}
+datos %>%
+  select(Sex, all_of(asignaturas)) %>%
+  pivot_longer(cols = all_of(asignaturas), names_to = "Asignatura", values_to = "Nota") %>%
+  ggplot(aes(x = Asignatura, y = Nota, fill = Sex)) +
+  geom_boxplot() + theme_minimal()
+```
+
+Selecciona los alumnos que tengan calificaciones en todas las asignaturas y represéntalas gráficamente.  En el eje X aparecerá el usuario del alumno (girado 90º) y en el eje Y la calificación numérica con un color distinto para cada asignatura. Se mostrará un diagrama de líneas, que una las calificaciones de una misma asignatura para todos los alumnos así como un punto, por asignatura (del mismo color que las líneas), para cada asignatura y alumno.
+
+```{r}
+datos %>%
+  drop_na(all_of(asignaturas)) %>% 
+  select(Id, all_of(asignaturas)) %>%
+  pivot_longer(-Id, names_to = "Asignatura", values_to = "Nota") %>%
+  ggplot(aes(x = Id, y = Nota, color = Asignatura, group = Asignatura)) +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1))
+```
+
+Sin hacer ninguna modificación en el código utiliza el fichero correspondiente al año 2026 y compara los resultados con los del curso 2022
+```{r}
+datos26 <- read_tsv(
+  "data/NosAutoanalizamos2026 - NosAutoanalizamos (1).tsv",
+  skip = 27,
+  show_col_types = FALSE
+)
+
+# Eliminar columnas basura
+datos26 <- datos26 %>%
+  select(1:21)
+
+# Eliminar filas vacías
+datos26 <- datos26 %>%
+  filter(!is.na(Id))
+
+# Eliminar marcelino
+datos26 <- datos26 %>%
+  filter(Id != "martsobm")
+
+# Variables numéricas
+vars_num <- c(
+  "Wr.Hnd", "Pulse", "Exer",
+  "Height", "ALG", "ANM",
+  "FP", "DCS", "MD",
+  "HSt", "Hwork"
+)
+
+# Limpieza general
+datos26 <- datos26 %>%
+
+  mutate(across(where(is.character), str_trim)) %>%
+
+  # Reemplazar comas decimales
+  mutate(across(all_of(vars_num),
+                ~ str_replace(as.character(.), ",", "."))) %>%
+
+  # NC y NP valen 3
+  mutate(across(c("ALG", "ANM", "FP", "DCS", "MD"),
+                ~ case_when(
+                  . %in% c("NC", "NP") ~ "3",
+                  TRUE ~ .
+                ))) %>%
+
+  # Conversión numérica
+  mutate(across(all_of(vars_num),
+                ~ suppressWarnings(as.numeric(.)))) %>%
+
+  # Sexo
+  mutate(
+    Sex = case_when(
+      Sex %in% c("M", "F") ~ Sex,
+      TRUE ~ NA_character_
+    )
+  ) %>%
+
+  # Fumador
+  mutate(
+    Smoke = case_when(
+      Smoke %in% c("Si", "si", "SI") ~ "Si",
+      Smoke %in% c("No", "NO", "no") ~ "No",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+
+  # Mano principal
+  mutate(
+    NW.Hnd = case_when(
+      str_detect(tolower(NW.Hnd), "der") ~ "Der s Izq",
+      str_detect(tolower(NW.Hnd), "izq") ~ "Izq s Der",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+
+  # Fechas
+  mutate(
+    FechaNac = parse_date_time(
+      `FechaNac(DD-MM-YYY)`,
+      orders = c("dmy", "d/m/Y", "d-m-Y")
+    )
+  )
+```
+
+Responde a las siguientes preguntas, utilizando los datos del curso 2026.  Ten en cuenta que deberás hacer correcciones en los datos en aquellos casos en los que los valores introducidos contengan errores. Por ejemplo si en las instrucción se indica que para el sexo de nacimiento los valores posibles son M y F, cualquier otro valor deberá ser corregido.  Si la corrección no es posible sustituye por NA. Debes justificar todas las cuestiones con los datos disponibles.
+¿Qué edad, expresada en años (con decimales) tiene el alumno más joven a fecha 01/02/2026.
+
+```{r}
+datos26 <- datos26 %>%
+  mutate(
+    EdadReal = time_length(
+      interval(FechaNac, dmy("01/02/2026")),
+      "years"
+    )
+  )
+
+min(datos26$EdadReal, na.rm = TRUE)
+```
+
+Cuántos alumnos simultanean trabajo y estudios.
+
+```{r}
+sum(datos26$Hwork > 0, na.rm = TRUE)
+```
+
+Hay más hombres o más mujeres fumadoras.
+
+```{r}
+table(datos26$Sex, datos26$Smoke)
+```
+mas hombres
+
+Cuál es el valor medio y la varianza de la variable Wr.Hnd según el sexo.
+```{r}
+datos26 %>%
+  group_by(Sex) %>%
+  summarise(
+    Media = mean(Wr.Hnd, na.rm = TRUE),
+    Varianza = var(Wr.Hnd, na.rm = TRUE)
+  )
+```
+
+Determina si existe relación entre el sexo y la mano con la que se escribe  (NW.Hnd)
+
+```{r}
+tabla <- table(datos26$Sex, datos26$NW.Hnd)
+
+chisq.test(tabla)
+```
+no hay evidencia suficiente 
+
+Existe una relación lineal entre la altura (Height) y la distancia del extremo del meñique al extremo del pulgar de la mano con la que escribimos (Wr.Hnd)
+```{r}
+cor(
+  datos26$Height,
+  datos26$Wr.Hnd,
+  use = "complete.obs",
+  method = "pearson"
+)
+
+ggplot(datos26,
+       aes(x = Wr.Hnd, y = Height)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE, color = "red") +
+  theme_minimal()
+```
+
+El identificador de Hampel detecta algún outlier en la variable altura.
+
+```{r}
+mediana_h <- median(datos26$Height, na.rm = TRUE)
+
+mad_h <- mad(datos26$Height, na.rm = TRUE)
+
+outliers <- datos26 %>%
+  filter(abs(Height - mediana_h) > 3 * mad_h)
+
+outliers
+```
+no se detecta ningún outlier 
+
+Considera la asignatura FP. Si queremos realizar una imputación generalizada usando la media, ¿qué valor deberíamos utilizar ?
+```{r}
+mean(datos26$FP, na.rm = TRUE)
+```
+
+Define una nueva variable (PulseCat) a partir del ritmo cardíaco (Pulse), con dos valores PulseH, si Pulse>=65 y PulseL si Pulse<65. ¿Qué valores utilizarías para imputar los valores faltantes de las notas de FP, dependiendo del valor de PulseCat (imputación por casos similares)
+```{r}
+datos26 <- datos26 %>%
+  mutate(
+    PulseCat = ifelse(Pulse >= 65,
+                      "PulseH",
+                      "PulseL")
+  )
+
+datos26 %>%
+  group_by(PulseCat) %>%
+  summarise(
+    Media_FP = mean(FP, na.rm = TRUE)
+  )
+```
+
+¿Qué podemos decir, como científicos de datos, ante esta frase referida a nuestros datos ? "El ritmo cardíaco está ligado con la cantidad de sangre que llega al cerebro, por tanto existirá una relación lineal directa esta esta variable y las calificaciones obtenidas en ALG"
+```{r}
+cor(
+  datos26$Pulse,
+  datos26$ALG,
+  use = "complete.obs"
+)
+```
+No podemos afirmar causalidad entre el ritmo cardíaco y las notas de ALG. Aunque pudiera existir cierta correlación, la correlación no implica causalidad. Pueden intervenir muchas variables de confusión y sería necesario un análisis estadístico más riguroso o un experimento controlado para demostrar dicha relación.
